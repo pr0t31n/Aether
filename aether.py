@@ -1,4 +1,6 @@
-#!/usr/bin/env python3
+#!/bin/sh
+# -*- mode: python -*-
+''''exec /opt/pr0t31n/shared/pr0t31n-run "$0" "$@" #'''
 """
 aether.py — Wireless Penetration Testing Orchestrator
 ======================================================
