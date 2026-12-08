@@ -23,6 +23,44 @@ CYAN   = "\033[96m"
 BLUE   = "\033[94m"
 MAGENTA = "\033[95m"
 
+# ── GitHub download fallbacks (shared/pr0t31n_netfallback.py) ────────────────
+# raw.githubusercontent.com and the release-asset CDN go down (or trickle at
+# ~15 KB/s) independently of github.com.  _gh_preflight() checks them once at
+# startup; _gh_fetch() routes a download through local clones, jsDelivr, the
+# GitHub contents API and configured mirrors when they are down.  Degrades to
+# plain urllib if the Shared repo is not installed.
+def _netfb():
+    for _d in (str(Path(__file__).resolve().parent.parent / "shared"),
+               "/opt/pr0t31n/shared"):
+        if os.path.isdir(_d) and _d not in sys.path:
+            sys.path.insert(0, _d)
+    try:
+        import pr0t31n_netfallback
+        return pr0t31n_netfallback
+    except Exception:
+        return None
+
+
+def _gh_preflight() -> None:
+    _nf = _netfb()
+    if _nf is not None:
+        _nf.preflight()
+
+
+def _gh_fetch(url: str, dest, timeout: int = 120) -> bool:
+    """Download *url* to *dest* with GitHub fallbacks.  True on success."""
+    _nf = _netfb()
+    if _nf is not None:
+        return _nf.fetch(url, str(dest), timeout=timeout)
+    try:
+        import urllib.request as _ur
+        with _ur.urlopen(url, timeout=timeout) as _r, open(str(dest), "wb") as _f:
+            shutil.copyfileobj(_r, _f)
+        return True
+    except Exception:
+        return False
+
+
 def cprint(msg: str, colour: str = RESET, bold: bool = False) -> None:
     prefix = BOLD if bold else ""
     print(f"{prefix}{colour}{msg}{RESET}")
@@ -873,22 +911,9 @@ def phase_wordlists(dry_run: bool) -> None:
         info(f"Downloading probable-v2-wpa-top4800.txt → {target}")
         info(f"Source: {url}")
 
-        # Prefer curl; fall back to wget; fall back to urllib for offline-tolerant envs
-        if shutil.which("curl"):
-            subprocess.run(
-                ["curl", "-sSL", "--retry", "3", "--max-time", "60",
-                 "-o", str(target), url],
-                check=True,
-            )
-        elif shutil.which("wget"):
-            subprocess.run(
-                ["wget", "-q", "--tries=3", "--timeout=60",
-                 "-O", str(target), url],
-                check=True,
-            )
-        else:
-            import urllib.request as _u
-            _u.urlretrieve(url, str(target))
+        # raw.githubusercontent.com → jsDelivr → GitHub API (see _gh_fetch)
+        if not _gh_fetch(url, target):
+            raise RuntimeError("all download sources failed")
 
         if target.exists() and target.stat().st_size > 0:
             target.chmod(0o644)
@@ -972,6 +997,7 @@ def _check_prereqs():
 
 
 def main() -> None:
+    _gh_preflight()
     # Line-buffer stdout so phase headers appear before subprocess output in logs
     sys.stdout.reconfigure(line_buffering=True)
 
